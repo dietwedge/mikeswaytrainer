@@ -3,18 +3,35 @@ import { mikesWay, subs, type Sub } from '../data/subMenu';
 import './sub-trainer.css';
 
 type Mode = 'cold' | 'hot' | 'mixed';
-type Exercise = 'build' | 'identify';
+type Exercise = 'build' | 'identify' | 'mikes-way';
 type Round = { sub: Sub; options: string[]; choices: Sub[] };
+type ReviewProgress = Record<string, { misses: number; correctStreak: number }>;
 const STORAGE_KEY = 'sub-trainer-stats-v1';
+const REVIEW_STORAGE_KEY = 'sub-trainer-review-v1';
 
-function makeRound(mode: Mode, previous?: string, target?: Sub): Round {
+function readReviewProgress(): ReviewProgress {
+  try {
+    const saved = JSON.parse(localStorage.getItem(REVIEW_STORAGE_KEY) || '{}') as ReviewProgress;
+    return saved && typeof saved === 'object' ? saved : {};
+  } catch { return {}; }
+}
+
+function makeRound(mode: Mode, previous?: string, target?: Sub, exercise: Exercise = 'build', reviewProgress: ReviewProgress = {}): Round {
   const pool = subs.filter(sub => mode === 'mixed' || sub.type === mode);
   const candidates = pool.filter(sub => sub.id !== previous);
-  const sub = target ?? candidates[Math.floor(Math.random() * candidates.length)] ?? pool[0];
+  const weightedCandidates = candidates.map(sub => ({
+    sub,
+    weight: 1 + (reviewProgress[sub.id]?.misses ?? 0) * Math.max(0, 3 - (reviewProgress[sub.id]?.correctStreak ?? 0)),
+  }));
+  const totalWeight = weightedCandidates.reduce((sum, item) => sum + item.weight, 0);
+  let randomWeight = Math.random() * totalWeight;
+  const weightedPick = weightedCandidates.find(item => (randomWeight -= item.weight) < 0)?.sub;
+  const sub = target ?? weightedPick ?? candidates[0] ?? pool[0];
   const allIngredients = [...new Set(pool.flatMap(item => item.ingredients))];
-  const distractors = allIngredients.filter(item => !sub.ingredients.includes(item)).sort(() => Math.random() - 0.5).slice(0, Math.max(5, 9 - sub.ingredients.length));
+  const expectedIngredients = exercise === 'mikes-way' ? mikesWay : sub.ingredients;
+  const distractors = allIngredients.filter(item => !expectedIngredients.includes(item) && !(exercise === 'mikes-way' && item === 'Tomato')).sort(() => Math.random() - 0.5).slice(0, exercise === 'mikes-way' ? 5 : Math.max(5, 9 - sub.ingredients.length));
   const otherSubs = pool.filter(item => item.id !== sub.id).sort(() => Math.random() - 0.5).slice(0, 3);
-  return { sub, options: [...sub.ingredients, ...distractors].sort(() => Math.random() - 0.5), choices: [sub, ...otherSubs].sort(() => Math.random() - 0.5) };
+  return { sub, options: [...expectedIngredients, ...distractors].sort(() => Math.random() - 0.5), choices: [sub, ...otherSubs].sort(() => Math.random() - 0.5) };
 }
 
 function readBest() {
@@ -27,10 +44,17 @@ function profileHref(subId: string) {
   return `${window.location.pathname}?${params.toString()}`;
 }
 
+function formatTime(seconds: number) {
+  const minutes = Math.floor(seconds / 60).toString().padStart(2, '0');
+  const remainder = (seconds % 60).toString().padStart(2, '0');
+  return `${minutes}:${remainder}`;
+}
+
 export default function SubTrainer() {
   const [mode, setMode] = useState<Mode>('cold');
   const [exercise, setExercise] = useState<Exercise>('build');
-  const [round, setRound] = useState<Round>(() => makeRound('cold'));
+  const [reviewProgress, setReviewProgress] = useState<ReviewProgress>(readReviewProgress);
+  const [round, setRound] = useState<Round>(() => makeRound('cold', undefined, undefined, 'build', readReviewProgress()));
   const [selected, setSelected] = useState<string[]>([]);
   const [selectedSubId, setSelectedSubId] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
@@ -38,7 +62,17 @@ export default function SubTrainer() {
   const [streak, setStreak] = useState(0);
   const [best, setBest] = useState(readBest);
   const [roundNumber, setRoundNumber] = useState(1);
-  const [practice, setPractice] = useState(false);
+  const [sessionLength, setSessionLength] = useState(5);
+  const [correctCount, setCorrectCount] = useState(0);
+  const [missedSubIds, setMissedSubIds] = useState<string[]>([]);
+  const [missedMikeWay, setMissedMikeWay] = useState(false);
+  const [sessionFinished, setSessionFinished] = useState(false);
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [reviewQueue, setReviewQueue] = useState<Sub[]>([]);
+  const [reviewIndex, setReviewIndex] = useState(0);
+  const [reviewingMissed, setReviewingMissed] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
   const [view, setView] = useState<'play' | 'study'>('play');
   const [studyMode, setStudyMode] = useState<'cold' | 'hot'>('cold');
   const [search, setSearch] = useState('');
@@ -47,13 +81,24 @@ export default function SubTrainer() {
 
   const profileSub = subs.find(sub => sub.id === profileSubId);
   const buildCorrect = useMemo(() => selected.length === round.sub.ingredients.length && round.sub.ingredients.every(item => selected.includes(item)), [selected, round]);
-  const correct = exercise === 'build' ? buildCorrect : selectedSubId === round.sub.id;
-  const progress = Math.min(100, ((roundNumber - 1) % 10) * 10);
+  const expectedIngredients = exercise === 'mikes-way' ? mikesWay : round.sub.ingredients;
+  const mikesWayCorrect = selected.length === mikesWay.length && mikesWay.every(item => selected.includes(item));
+  const correct = exercise === 'build' ? buildCorrect : exercise === 'identify' ? selectedSubId === round.sub.id : mikesWayCorrect;
+  const progress = Math.min(100, Math.round((roundNumber / sessionLength) * 100));
+  const isFinalRound = reviewingMissed ? reviewIndex >= reviewQueue.length - 1 : roundNumber >= sessionLength;
   const studySubs = subs.filter(sub => sub.type === studyMode && `${sub.number ?? ''} ${sub.name} ${sub.ingredients.join(' ')}`.toLowerCase().includes(search.toLowerCase()));
 
   useEffect(() => {
     document.title = profileSub ? `${profileSub.name} | Mike's Way SubTrainer` : "Mike's Way SubTrainer";
   }, [profileSub]);
+
+  useEffect(() => {
+    if (startedAt === null || sessionFinished) return;
+    const updateElapsed = () => setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    updateElapsed();
+    const timer = window.setInterval(updateElapsed, 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAt, sessionFinished]);
 
   useEffect(() => {
     const syncProfileFromUrl = () => setProfileSubId(new URLSearchParams(window.location.search).get('sub'));
@@ -76,18 +121,29 @@ export default function SubTrainer() {
 
   function practiceSub(sub: Sub) {
     const nextMode = mode === 'mixed' ? 'mixed' : sub.type;
-    setMode(nextMode);
-    setRound(makeRound(nextMode, undefined, sub));
-    setSelected([]); setSelectedSubId(null); setChecked(false); setView('play');
+    startSession(nextMode, exercise === 'mikes-way' ? 'build' : exercise, sessionLength, sub);
+    setView('play');
     closeProfile();
   }
 
+  function startSession(nextMode: Mode = mode, nextExercise: Exercise = exercise, length = sessionLength, target?: Sub) {
+    if (nextMode === 'hot' && nextExercise === 'mikes-way') nextExercise = 'build';
+    setMode(nextMode); setExercise(nextExercise); setSessionLength(length);
+    setRound(makeRound(nextMode, undefined, target, nextExercise, reviewProgress));
+    setSelected([]); setSelectedSubId(null); setChecked(false); setRoundNumber(1);
+    setCorrectCount(0); setMissedSubIds([]); setMissedMikeWay(false); setSessionFinished(false);
+    setStartedAt(null); setElapsedSeconds(0);
+    setReviewQueue([]); setReviewIndex(0); setReviewingMissed(false);
+    setScore(0); setStreak(0);
+  }
+
   function setMenuMode(next: Mode) {
-    setMode(next); setRound(makeRound(next)); setSelected([]); setSelectedSubId(null); setChecked(false); setRoundNumber(1); setScore(0); setStreak(0);
+    startSession(next, exercise, sessionLength);
   }
 
   function setExerciseMode(next: Exercise) {
-    setExercise(next); setSelected([]); setSelectedSubId(null); setChecked(false);
+    if (next === 'mikes-way' && mode === 'hot') return;
+    startSession(mode, next, sessionLength);
   }
 
   function toggleIngredient(ingredient: string) {
@@ -96,8 +152,23 @@ export default function SubTrainer() {
   }
 
   function checkAnswer() {
-    if (checked || (exercise === 'build' ? selected.length === 0 : !selectedSubId)) return;
+    if (checked || (exercise === 'identify' ? !selectedSubId : selected.length === 0)) return;
+    if (startedAt === null) setStartedAt(Date.now());
     setChecked(true);
+    setCorrectCount(value => value + (correct ? 1 : 0));
+    if (!correct && exercise === 'mikes-way') setMissedMikeWay(true);
+    if (!correct && exercise !== 'mikes-way') setMissedSubIds(current => current.includes(round.sub.id) ? current : [...current, round.sub.id]);
+    if (exercise !== 'mikes-way') {
+      const previous = reviewProgress[round.sub.id] ?? { misses: 0, correctStreak: 0 };
+      const nextProgress = {
+        ...reviewProgress,
+        [round.sub.id]: correct
+          ? { ...previous, correctStreak: previous.correctStreak + 1 }
+          : { misses: previous.misses + 1, correctStreak: 0 },
+      };
+      setReviewProgress(nextProgress);
+      try { localStorage.setItem(REVIEW_STORAGE_KEY, JSON.stringify(nextProgress)); } catch { /* local review progress is optional */ }
+    }
     if (correct) {
       setScore(value => value + 100 + streak * 10);
       setStreak(value => value + 1);
@@ -108,7 +179,30 @@ export default function SubTrainer() {
   }
 
   function nextRound() {
-    setRound(makeRound(mode, round.sub.id)); setSelected([]); setSelectedSubId(null); setChecked(false); setRoundNumber(value => value + 1);
+    if (reviewingMissed) {
+      const nextIndex = reviewIndex + 1;
+      if (nextIndex >= reviewQueue.length) { finishSession(); return; }
+      setReviewIndex(nextIndex);
+      setRound(makeRound(mode, round.sub.id, reviewQueue[nextIndex], exercise, reviewProgress));
+    } else {
+      if (roundNumber >= sessionLength) { finishSession(); return; }
+      setRound(makeRound(mode, round.sub.id, undefined, exercise, reviewProgress));
+    }
+    setSelected([]); setSelectedSubId(null); setChecked(false); setRoundNumber(value => value + 1);
+  }
+
+  function finishSession() {
+    if (startedAt !== null) setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    setSessionFinished(true);
+  }
+
+  function reviewMissed() {
+    const queue = missedSubIds.map(id => subs.find(sub => sub.id === id)).filter((sub): sub is Sub => Boolean(sub));
+    if (queue.length === 0) return;
+    setMode('mixed'); setSessionLength(queue.length); setReviewQueue(queue); setReviewIndex(0); setReviewingMissed(true);
+    setRound(makeRound('mixed', undefined, queue[0], exercise, reviewProgress));
+    setSelected([]); setSelectedSubId(null); setChecked(false); setRoundNumber(1);
+    setCorrectCount(0); setMissedSubIds([]); setMissedMikeWay(false); setSessionFinished(false); setStartedAt(null); setElapsedSeconds(0); setScore(0); setStreak(0);
   }
 
   async function share() {
@@ -124,34 +218,61 @@ export default function SubTrainer() {
   return <main className="trainer-page">
     <header className="trainer-topbar"><a className="trainer-brand" href="/"><span className="brand-mark">S</span><span>MIKE'S WAY <span className="brand-red">SUBTRAINER</span></span></a><div className="top-actions"><span className="saved-label"><i /> Progress saved on this device</span><button className="share-button" onClick={share}>{copied ? 'Link copied' : '↗ Share'}</button></div></header>
     <div className="trainer-content">
-      <section className="trainer-hero"><div className="hero-copy"><div className="eyebrow"><span /> YOUR FIRST SHIFT STARTS HERE</div><h1>Know every sub.<br/><em>Own the line.</em></h1><p>Build the sandwiches from memory. Get faster with every round.</p><div className="hero-note"><span>✳</span><span><b>Quick tip</b><br/>Pick a menu to start. Tap ingredients to add or remove them.</span></div></div><div className="hero-art" aria-hidden="true"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="sandwich-emoji">🥪</div><span className="float-tag tag-top">FRESH SLICED</span><span className="float-tag tag-bottom">MADE RIGHT</span><span className="sparkle sparkle-a">✳</span><span className="sparkle sparkle-b">✦</span></div></section>
+      <section className="trainer-hero"><div className="hero-copy"><div className="eyebrow"><span /> YOUR FIRST SHIFT STARTS HERE</div><h1>Know every sub.<br/><em>Own the line.</em></h1><p>Practice the menu. Get sharper with every round.</p><div className="hero-note"><span>✳</span><span><b>Quick tip</b><br/>Choose a build challenge, identify a sub, or recall Mike’s Way.</span></div></div><div className="hero-art" aria-hidden="true"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="sandwich-emoji">🥪</div><span className="float-tag tag-top">FRESH SLICED</span><span className="float-tag tag-bottom">MADE RIGHT</span><span className="sparkle sparkle-a">✳</span><span className="sparkle sparkle-b">✦</span></div></section>
 
       <section className="trainer-board">
         <div className="view-switch" role="tablist" aria-label="Trainer view"><button role="tab" aria-selected={view==='play'} className={view==='play'?'selected':''} onClick={()=>setView('play')}>⚡ Play</button><button role="tab" aria-selected={view==='study'} className={view==='study'?'selected':''} onClick={()=>setView('study')}>▤ Study the menu</button></div>
         {view === 'study' ? <section className="study-view"><div className="board-head study-heading"><div><div className="section-kicker">THE FULL LINEUP</div><h2>Learn the menu</h2><p>Browse each sub and its listed ingredients. Tap a card to flip it.</p></div><a className="official-link" href={`https://www.jerseymikes.com/menu/${studyMode}-subs`} target="_blank" rel="noreferrer">Official {studyMode} menu ↗</a></div>
           <div className="study-controls"><div className="study-tabs"><button className={studyMode==='cold'?'active':''} onClick={()=>{setStudyMode('cold');setSearch('')}}>❄ Cold <span>15</span></button><button className={studyMode==='hot'?'active':''} onClick={()=>{setStudyMode('hot');setSearch('')}}>♨ Hot <span>10</span></button></div><label className="study-search"><span>⌕</span><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Find a sub or ingredient"/><kbd>⌘ K</kbd></label></div>
-          <div className="study-grid">{studySubs.map(sub=><details className={`study-card ${sub.type}`} key={sub.id}><summary><span className="study-card-number">{sub.number?`#${sub.number}`:'✳'}</span><span className="study-card-title"><b>{sub.name}</b><small>{sub.ingredients.length} build {sub.ingredients.length===1?'item':'items'}</small></span><span className="study-card-caret">⌄</span></summary><div className="study-card-content"><div className="study-ingredient-list">{sub.ingredients.map(item=><span key={item}><i/> {item}</span>)}</div>{sub.fillingDetails&&<div className="prepared-filling"><b>Inside the prepared chicken salad</b><span>{sub.fillingDetails.join(' · ')}</span><small>These are mixed into the filling, not added separately when building the sub.</small></div>}{sub.hint&&<small className="study-note">ⓘ {sub.hint}</small>}<div className="study-card-actions"><button className="study-practice" onClick={()=>{setMenuMode(sub.type);setRound(makeRound(sub.type, undefined, sub));setSelected([]);setSelectedSubId(null);setChecked(false);setView('play')}}>Practice this sub →</button><a className="study-profile-link" href={profileHref(sub.id)} onClick={e=>{e.preventDefault();openProfile(sub)}}>View profile ↗</a></div></div></details>)}</div>
+          <div className="study-grid">{studySubs.map(sub=><details className={`study-card ${sub.type}`} key={sub.id}><summary><span className="study-card-number">{sub.number?`#${sub.number}`:'✳'}</span><span className="study-card-title"><b>{sub.name}</b><small>{sub.ingredients.length} build {sub.ingredients.length===1?'item':'items'}</small></span><span className="study-card-caret">⌄</span></summary><div className="study-card-content"><div className="study-ingredient-list">{sub.ingredients.map(item=><span key={item}><i/> {item}</span>)}</div>{sub.fillingDetails&&<div className="prepared-filling"><b>Inside the prepared chicken salad</b><span>{sub.fillingDetails.join(' · ')}</span><small>These are mixed into the filling, not added separately when building the sub.</small></div>}{sub.hint&&<small className="study-note">ⓘ {sub.hint}</small>}<div className="study-card-actions"><button className="study-practice" onClick={()=>{startSession(sub.type,exercise,sessionLength,sub);setView('play')}}>Practice this sub →</button><a className="study-profile-link" href={profileHref(sub.id)} onClick={e=>{e.preventDefault();openProfile(sub)}}>View profile ↗</a></div></div></details>)}</div>
           <div className="study-mikes-way"><span>✳</span><div><b>Mike’s Way finish</b><p>{mikesWay.join(' · ')}</p><small>Learn the standard cold sub finish; customer modifications may vary.</small></div></div>
           <button className="study-start" onClick={()=>setView('play')}>Ready? Start a round <span>→</span></button>
-        </section> : <div className="play-view"><div className="board-head"><div><div className="section-kicker">PICK YOUR ROUND</div><h2>What are we making?</h2></div><label className="practice-toggle"><input type="checkbox" checked={practice} onChange={e => setPractice(e.target.checked)}/><span className="toggle-track"/><span>Practice mode</span></label></div>
+        </section> : sessionFinished ? <SessionResults correctCount={correctCount} total={sessionLength} score={score} elapsedSeconds={elapsedSeconds} focusMode={focusMode} onToggleFocus={()=>setFocusMode(value=>!value)} missedSubs={missedSubIds.map(id=>subs.find(sub=>sub.id===id)).filter((sub):sub is Sub=>Boolean(sub))} missedMikeWay={missedMikeWay} onReview={reviewMissed} onRetryMikeWay={()=>startSession('cold','mikes-way',sessionLength)} onRestart={()=>startSession(mode,exercise,sessionLength)} onOpenProfile={openProfile}/> : <div className="play-view"><div className="board-head"><div><div className="section-kicker">PICK YOUR ROUND</div><h2>What are we making?</h2></div><label className="practice-toggle"><input type="checkbox" checked={focusMode} onChange={e => setFocusMode(e.target.checked)}/><span className="toggle-track"/><span>Focus mode</span></label></div>
         <div className="mode-tabs"><button className={mode==='cold'?'active':''} onClick={()=>setMenuMode('cold')}><span className="mode-icon cold-icon">❄</span><span><b>Cold subs</b><small>15 sandwiches</small></span><span className="mode-arrow">↗</span></button><button className={mode==='hot'?'active':''} onClick={()=>setMenuMode('hot')}><span className="mode-icon hot-icon">♨</span><span><b>Hot subs</b><small>10 sandwiches</small></span><span className="mode-arrow">↗</span></button><button className={mode==='mixed'?'active':''} onClick={()=>setMenuMode('mixed')}><span className="mode-icon mixed-icon">✳</span><span><b>Mix it up</b><small>All the subs</small></span><span className="mode-arrow">↗</span></button></div>
 
-        <div className="exercise-switch" role="group" aria-label="Choose an exercise"><button className={exercise==='build'?'active':''} onClick={()=>setExerciseMode('build')}><span className="exercise-symbol">▱</span><span><b>Build a sub</b><small>Choose the ingredients</small></span></button><button className={exercise==='identify'?'active':''} onClick={()=>setExerciseMode('identify')}><span className="exercise-symbol">⌕</span><span><b>Name that sub</b><small>Identify it from the build</small></span></button></div>
+        <div className="session-controls"><span className="section-kicker">SESSION LENGTH</span><div className="session-length-picker"><button className={!reviewingMissed&&sessionLength===5?'active':''} onClick={()=>startSession(mode,exercise,5)}>5 questions</button><button className={!reviewingMissed&&sessionLength===10?'active':''} onClick={()=>startSession(mode,exercise,10)}>10 questions</button></div><span className="session-note">A short set keeps practice focused.</span></div>
 
-        <div className="round-meta"><span>ROUND {String(roundNumber).padStart(2,'0')}</span><span className="round-progress"><i style={{width:`${progress || 10}%`}}/></span><span>{score.toLocaleString()} PTS</span></div>
-        {exercise === 'identify' ? <section className="identify-panel"><div className="identify-top"><div><div className="section-kicker">NAME THAT SUB</div><h3>Which sub has this build?</h3><p>Read the ingredients, then choose the matching menu sub.</p></div><span className={`category-badge ${round.sub.type}`}>{round.sub.type==='cold'?'❄ COLD':'♨ HOT'}</span></div><div className="identify-ingredients"><span className="identify-label">INGREDIENTS</span><div className="identify-chips">{round.sub.ingredients.map(item=><span className="identify-chip" key={item}><i/> {item}</span>)}</div>{round.sub.hint&&<small className="identify-hint">ⓘ {round.sub.hint}</small>}</div><div className="identify-choice-heading"><span>YOUR ANSWER</span><small>Choose one</small></div><div className="sub-choice-grid">{round.choices.map(choice=><button key={choice.id} disabled={checked} onClick={()=>setSelectedSubId(choice.id)} className={`sub-choice ${selectedSubId===choice.id?'chosen':''} ${checked&&choice.id===round.sub.id?'choice-correct':''} ${checked&&selectedSubId===choice.id&&choice.id!==round.sub.id?'choice-wrong':''}`}><span className="sub-choice-number">{choice.number?`#${choice.number}`:'✳'}</span><span className="sub-choice-name">{choice.name}</span><span className="sub-choice-mark">{checked&&choice.id===round.sub.id?'✓':selectedSubId===choice.id?'●':''}</span></button>)}</div>{checked&&<div className={`answer-feedback ${correct?'good':'try-again'}`}><b>{correct?'Correct! ':'The answer is '}<a href={profileHref(round.sub.id)} onClick={e=>{e.preventDefault();openProfile(round.sub)}}>{round.sub.name}</a>{correct?` +${100+(streak-1)*10} points`:'.'}</b><span>{correct?'You recognized the build. Read it once more to lock it in.':'Take a moment to connect this ingredient combination with the sub name.'}</span></div>}<div className="build-actions">{!checked?<button className="check-button" onClick={checkAnswer} disabled={!selectedSubId}>Check my answer <span>→</span></button>:<button className="check-button" onClick={nextRound}>Next sub <span>→</span></button>}<span className="streak-label">🔥 {streak} streak</span></div></section> : <div className="build-exercise"><div className="game-grid"><section className="build-panel"><div className="build-header"><div><div className="section-kicker">BUILD THE SUB</div><h3>{round.sub.number ? <span className="sub-number">#{round.sub.number}</span> : null}{round.sub.name}</h3></div><span className={`category-badge ${round.sub.type}`}>{round.sub.type==='cold'?'❄ COLD':'♨ HOT'}</span></div><p className="build-prompt">Select every ingredient in the standard build.</p>
-          <div className={`drop-zone ${checked ? correct?'success':'miss' : ''}`}><div className="drop-label"><span>YOUR BUILD</span><span>{selected.length} SELECTED</span></div><div className="selected-chips">{selected.length ? selected.map(item=><button key={item} className={`ingredient-chip ${checked ? round.sub.ingredients.includes(item)?'chip-correct':'chip-wrong' : ''}`} onClick={()=>toggleIngredient(item)}>{item}{!checked&&<span>×</span>}</button>) : <span className="drop-placeholder">Tap or drag ingredients here <b>↓</b></span>}</div></div>
-          {checked && <div className={`answer-feedback ${correct?'good':'try-again'}`}><b>{correct?'Nailed it! +'+(100+(streak-1)*10)+' points':'Not quite — check the build.'}</b><span>{correct?'That’s the standard build.':'Green shows what you needed; red shows an extra pick.'}</span></div>}
-          {round.sub.hint&&<p className="location-hint">ⓘ {round.sub.hint}</p>}
-          <div className="build-actions">{!checked?<button className="check-button" onClick={checkAnswer} disabled={!selected.length}>Check my build <span>→</span></button>:<button className="check-button" onClick={nextRound}>Next sub <span>→</span></button>}<span className="streak-label">🔥 {streak} streak</span></div>
+        <div className="exercise-switch" role="group" aria-label="Choose an exercise"><button className={exercise==='build'?'active':''} onClick={()=>setExerciseMode('build')}><span className="exercise-symbol">▱</span><span><b>Build a sub</b><small>Choose the ingredients</small></span></button><button className={exercise==='identify'?'active':''} onClick={()=>setExerciseMode('identify')}><span className="exercise-symbol">⌕</span><span><b>Name that sub</b><small>Identify it from the build</small></span></button><button disabled={mode==='hot'} title={mode==='hot'?'Mike’s Way is a cold sub finish':''} className={`mikes-way-exercise ${exercise==='mikes-way'?'active':''}`} onClick={()=>setExerciseMode('mikes-way')}><span className="exercise-symbol">✳</span><span><b>Mike’s Way</b><small>Recall the cold finish</small></span></button></div>
+
+        <div className="round-meta"><span>{reviewingMissed?'REVIEW':`QUESTION ${String(roundNumber).padStart(2,'0')} / ${String(sessionLength).padStart(2,'0')}`}</span><span className="round-progress"><i style={{width:`${progress}%`}}/></span>{!focusMode&&<><span>⏱ {formatTime(elapsedSeconds)}</span><span>{score.toLocaleString()} PTS</span></>}</div>
+        {exercise === 'identify' ? <section className="identify-panel"><div className="identify-top"><div><div className="section-kicker">NAME THAT SUB</div><h3>Which sub has this build?</h3><p>Read the ingredients, then choose the matching menu sub.</p></div><span className={`category-badge ${round.sub.type}`}>{round.sub.type==='cold'?'❄ COLD':'♨ HOT'}</span></div><div className="identify-ingredients"><span className="identify-label">INGREDIENTS</span><div className="identify-chips">{round.sub.ingredients.map(item=><span className="identify-chip" key={item}><i/> {item}</span>)}</div>{round.sub.hint&&<small className="identify-hint">ⓘ {round.sub.hint}</small>}</div><div className="identify-choice-heading"><span>YOUR ANSWER</span><small>Choose one</small></div><div className="sub-choice-grid">{round.choices.map(choice=><button key={choice.id} disabled={checked} onClick={()=>setSelectedSubId(choice.id)} className={`sub-choice ${selectedSubId===choice.id?'chosen':''} ${checked&&choice.id===round.sub.id?'choice-correct':''} ${checked&&selectedSubId===choice.id&&choice.id!==round.sub.id?'choice-wrong':''}`}><span className="sub-choice-number">{choice.number?`#${choice.number}`:'✳'}</span><span className="sub-choice-name">{choice.name}</span><span className="sub-choice-mark">{checked&&choice.id===round.sub.id?'✓':selectedSubId===choice.id?'●':''}</span></button>)}</div>{checked&&<div className={`answer-feedback ${correct?'good':'try-again'}`}><b>{correct?'Correct! ':'The answer is '}<a href={profileHref(round.sub.id)} onClick={e=>{e.preventDefault();openProfile(round.sub)}}>{round.sub.name}</a>{correct ? (focusMode ? '' : ` +${100+(streak-1)*10} points`) : '.'}</b><span>{correct?'You recognized the build. Read it once more to lock it in.':'Take a moment to connect this ingredient combination with the sub name.'}</span></div>}<div className="build-actions">{!checked?<button className="check-button" onClick={checkAnswer} disabled={!selectedSubId}>Check my answer <span>→</span></button>:<button className="check-button" onClick={nextRound}>{isFinalRound?'See results':'Next question'} <span>→</span></button>}{!focusMode&&<span className="streak-label">🔥 {streak} streak</span>}</div></section> : <div className="build-exercise"><div className="game-grid"><section className="build-panel">{exercise==='mikes-way'?<div className="build-header"><div><div className="section-kicker">MIKE’S WAY DRILL</div><h3>What goes on a cold sub Mike’s Way?</h3></div><span className="category-badge cold">❄ COLD FINISH</span></div>:<div className="build-header"><div><div className="section-kicker">BUILD THE SUB</div><h3>{round.sub.number ? <span className="sub-number">#{round.sub.number}</span> : null}{round.sub.name}</h3></div><span className={`category-badge ${round.sub.type}`}>{round.sub.type==='cold'?'❄ COLD':'♨ HOT'}</span></div>}<p className="build-prompt">{exercise==='mikes-way'?'Select every ingredient in the standard Mike’s Way finish.':'Select every ingredient in the standard build.'}</p>
+          <div className={`drop-zone ${checked ? correct?'success':'miss' : ''}`}><div className="drop-label"><span>{exercise==='mikes-way'?'YOUR MIKE’S WAY FINISH':'YOUR BUILD'}</span><span>{selected.length} SELECTED</span></div><div className="selected-chips">{selected.length ? selected.map(item=><button key={item} className={`ingredient-chip ${checked ? expectedIngredients.includes(item)?'chip-correct':'chip-wrong' : ''}`} onClick={()=>toggleIngredient(item)}>{item}{!checked&&<span>×</span>}</button>) : <span className="drop-placeholder">Tap or drag ingredients here <b>↓</b></span>}</div></div>
+          {checked && <div className={`answer-feedback ${correct?'good':'try-again'}`}><b>{correct?`Nailed it!${focusMode?'':` +${100+(streak-1)*10} points`}`:exercise==='mikes-way'?'Not quite — check the Mike’s Way finish.':'Not quite — check the build.'}</b><span>{correct?exercise==='mikes-way'?'You remembered the cold sub finish.':'That’s the standard build.':exercise==='mikes-way'?'Green shows the finish items; red shows any extra picks.':'Green shows what you needed; red shows an extra pick.'}</span></div>}
+          {exercise==='build'&&round.sub.hint&&<p className="location-hint">ⓘ {round.sub.hint}</p>}
+          <div className="build-actions">{!checked?<button className="check-button" onClick={checkAnswer} disabled={!selected.length}>{exercise==='mikes-way'?'Check my answer':'Check my build'} <span>→</span></button>:<button className="check-button" onClick={nextRound}>{isFinalRound?'See results':'Next question'} <span>→</span></button>}{!focusMode&&<span className="streak-label">🔥 {streak} streak</span>}</div>
         </section>
-        <section className="ingredient-panel"><div className="ingredient-head"><div><div className="section-kicker">INGREDIENT TRAY</div><h3>Build your answer</h3></div><span>{round.options.length} ITEMS</span></div><div className="ingredient-tray">{round.options.map((item,index)=><button key={item} draggable={!checked} onDragStart={e=>e.dataTransfer.setData('text/plain',item)} onClick={()=>toggleIngredient(item)} className={`ingredient-option ${selected.includes(item)?'picked':''} ${checked&&round.sub.ingredients.includes(item)?'answer-option':''} ${checked&&selected.includes(item)&&!round.sub.ingredients.includes(item)?'wrong-option':''}`}><span className="ingredient-dot" style={{'--dot':['#db674a','#91a35b','#d6ac64','#8f7a9c','#638c9a'][index%5]} as React.CSSProperties}/>{item}<span className="option-mark">{selected.includes(item)?'✓':'+'}</span></button>)}</div><div className="tray-hint">Tap or drag · every option appears on a menu sub</div></section></div>
-        <div className="learn-strip"><span className="learn-icon">✳</span><span><b>One more thing: Mike’s Way</b><small>{mikesWay.join(' · ')}. Practice this finish separately from the base build.</small></span><span className="learn-arrow">↓</span></div></div>}</div>}
+        <section className="ingredient-panel"><div className="ingredient-head"><div><div className="section-kicker">{exercise==='mikes-way'?'MIKE’S WAY OPTIONS':'INGREDIENT TRAY'}</div><h3>{exercise==='mikes-way'?'Choose the finish':'Build your answer'}</h3></div><span>{round.options.length} ITEMS</span></div><div className="ingredient-tray">{round.options.map((item,index)=><button key={item} draggable={!checked} onDragStart={e=>e.dataTransfer.setData('text/plain',item)} onClick={()=>toggleIngredient(item)} className={`ingredient-option ${selected.includes(item)?'picked':''} ${checked&&expectedIngredients.includes(item)?'answer-option':''} ${checked&&selected.includes(item)&&!expectedIngredients.includes(item)?'wrong-option':''}`}><span className="ingredient-dot" style={{'--dot':['#db674a','#91a35b','#d6ac64','#8f7a9c','#638c9a'][index%5]} as React.CSSProperties}/>{item}<span className="option-mark">{selected.includes(item)?'✓':'+'}</span></button>)}</div><div className="tray-hint">{exercise==='mikes-way'?'Choose the cold sub finish ingredients.':'Tap or drag · every option appears on a menu sub'}</div></section></div>
+        {exercise==='build'&&<div className="learn-strip"><span className="learn-icon">✳</span><span><b>One more thing: Mike’s Way</b><small>{mikesWay.join(' · ')}. Practice this finish separately from the base build.</small></span><span className="learn-arrow">↓</span></div>}</div>}</div>}
       </section>
-      <section className="score-row"><div className="score-card"><span className="score-symbol">✦</span><div><small>YOUR SCORE</small><b>{score.toLocaleString()} <i>pts</i></b></div></div><div className="score-card"><span className="score-symbol flame">♨</span><div><small>CURRENT STREAK</small><b>{streak} <i>{streak===1?'sub':'subs'}</i></b></div></div><div className="score-card"><span className="score-symbol star">★</span><div><small>PERSONAL BEST</small><b>{best.toLocaleString()} <i>pts</i></b></div></div><button className="reset-button" onClick={()=>{setScore(0);setStreak(0);setRoundNumber(1);setRound(makeRound(mode));setChecked(false);setSelected([]);setSelectedSubId(null)}}>↻ <span>Reset round</span></button></section>
+      {!focusMode&&<section className="score-row"><div className="score-card"><span className="score-symbol">✦</span><div><small>YOUR SCORE</small><b>{score.toLocaleString()} <i>pts</i></b></div></div><div className="score-card"><span className="score-symbol flame">♨</span><div><small>CURRENT STREAK</small><b>{streak} <i>{streak===1?'sub':'subs'}</i></b></div></div><div className="score-card"><span className="score-symbol star">★</span><div><small>PERSONAL BEST</small><b>{best.toLocaleString()} <i>pts</i></b></div></div><button className="reset-button" onClick={()=>startSession(mode,exercise,sessionLength)}>↻ <span>Reset round</span></button></section>}
       <footer className="trainer-footer"><span>Made for your next shift. <b>Keep it fresh.</b></span><div><a href="https://www.jerseymikes.com/menu/cold-subs" target="_blank" rel="noreferrer">Cold menu ↗</a><a href="https://www.jerseymikes.com/menu/hot-subs" target="_blank" rel="noreferrer">Hot menu ↗</a></div><span className="footer-disclaimer">Independent study tool · Not affiliated with Jersey Mike’s</span></footer>
     </div>
   </main>;
+}
+
+function SessionResults({ correctCount, total, score, elapsedSeconds, focusMode, onToggleFocus, missedSubs, missedMikeWay, onReview, onRetryMikeWay, onRestart, onOpenProfile }: {
+  correctCount: number;
+  total: number;
+  score: number;
+  elapsedSeconds: number;
+  focusMode: boolean;
+  onToggleFocus: () => void;
+  missedSubs: Sub[];
+  missedMikeWay: boolean;
+  onReview: () => void;
+  onRetryMikeWay: () => void;
+  onRestart: () => void;
+  onOpenProfile: (sub: Sub) => void;
+}) {
+  const accuracy = total ? Math.round(correctCount / total * 100) : 0;
+  const hasMisses = missedSubs.length > 0 || missedMikeWay;
+
+  return <section className="session-results">
+    <div className="results-heading"><div><div className="section-kicker">SESSION COMPLETE</div><h2>Good work. Keep it fresh.</h2><p>{focusMode?'Review any missed items below.':`You answered ${correctCount} of ${total} questions correctly.`}</p></div><label className="practice-toggle"><input type="checkbox" checked={focusMode} onChange={onToggleFocus}/><span className="toggle-track"/><span>Focus mode</span></label></div>
+    {focusMode?<div className="focus-results-note">Timer and score are hidden in Focus mode.</div>:<div className="results-metrics"><div className="result-metric"><small>ACCURACY</small><b>{accuracy}%</b></div><div className="result-metric"><small>CORRECT</small><b>{correctCount}<i> / {total}</i></b></div><div className="result-metric"><small>SESSION SCORE</small><b>{score.toLocaleString()}<i> pts</i></b></div><div className="result-metric"><small>TIME</small><b>⏱ {formatTime(elapsedSeconds)}</b></div></div>}
+    {hasMisses?<div className="missed-review"><div className="section-kicker">LOCK IN THE MISSES</div><h3>Give these another look</h3>{missedSubs.map(sub=><a className="missed-sub-link" href={profileHref(sub.id)} key={sub.id} onClick={e=>{e.preventDefault();onOpenProfile(sub)}}><span className="sub-choice-number">{sub.number?`#${sub.number}`:'✳'}</span><span><b>{sub.name}</b><small>{sub.ingredients.join(' · ')}</small></span><span aria-hidden="true">↗</span></a>)}{missedMikeWay&&<div className="missed-mikes-way"><span className="sub-choice-number">✳</span><span><b>Mike’s Way finish</b><small>{mikesWay.join(' · ')}</small></span></div>}</div>:<div className="all-correct"><span>✓</span><div><b>Clean sweep.</b><small>You got every question right this session.</small></div></div>}
+    <div className="results-actions">{missedSubs.length>0&&<button className="check-button" onClick={onReview}>Review missed subs <span>→</span></button>}{missedMikeWay&&<button className="check-button secondary-action" onClick={onRetryMikeWay}>Retry Mike’s Way <span>→</span></button>}<button className="results-restart" onClick={onRestart}>Start another session</button></div>
+  </section>;
 }
 
 function SubProfilePage({ sub, onBack, onPractice, onShare, copied }: { sub: Sub; onBack: () => void; onPractice: (sub: Sub) => void; onShare: () => void; copied: boolean }) {
