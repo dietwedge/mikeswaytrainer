@@ -50,4 +50,6 @@ body:has(.trainer-page){margin:0;background:#f7f7f3!important;color:#262923!impo
 @media(max-width:720px){.check-in-content{min-height:calc(100vh - 58px)}.check-in-card{padding:22px}.check-in-label{font-size:8px;letter-spacing:.5px}}
 @media(max-width:440px){.trainer-view-row{flex-wrap:wrap}.repeat-check-in{width:100%;min-height:40px}.check-in-card{padding:19px}.check-in-card h1{font-size:23px}.check-in-ingredients{grid-template-columns:repeat(2,minmax(0,1fr))}.sequence-progress{gap:4px}.sequence-progress span{font-size:8px;padding:3px}}
 @media(max-width:440px){.trainer-hero{grid-template-columns:1fr;min-height:0}.hero-art{display:none}}
+.hero-photo{width:160px;height:160px;object-fit:cover;border:3px solid #fff;outline:2px solid #ec2623;border-radius:6px;box-shadow:0 12px 24px #001a3c40}.check-in-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}.check-in-heading>div{min-width:0}.check-in-photo{width:84px;height:84px;flex:none;object-fit:cover;border:2px solid #fff;outline:2px solid #ec2623;border-radius:6px}.check-in-heading h1{margin:8px 0 6px}
+@media(max-width:440px){.check-in-photo{width:62px;height:62px}}
 
