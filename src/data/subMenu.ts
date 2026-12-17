@@ -4,13 +4,14 @@ export type Sub = {
   name: string;
   type: 'cold' | 'hot';
   ingredients: string[];
+  fillingDetails?: string[];
   hint?: string;
 };
 
 // Menu descriptions are based on Jersey Mike's public menu. Store recipes and
 // availability can vary; use the current in-store build chart as the authority.
 export const subs: Sub[] = [
-  { id: 'chicken-salad', name: 'Chicken Salad', type: 'cold', ingredients: ['Roasted chicken breast', 'Mayonnaise', 'Celery', 'Black pepper'] },
+  { id: 'chicken-salad', name: 'Chicken Salad', type: 'cold', ingredients: ['Chicken salad'], fillingDetails: ['Roasted chicken breast', 'Mayonnaise', 'Celery', 'Black pepper'] },
   { id: '2', number: '2', name: "Jersey Shore's Favorite", type: 'cold', ingredients: ['Provolone', 'Ham', 'Cappacuolo'] },
   { id: '3', number: '3', name: 'Ham and Provolone', type: 'cold', ingredients: ['Provolone', 'Ham'] },
   { id: '14', number: '14', name: 'The Veggie', type: 'cold', ingredients: ['Swiss', 'Provolone', 'Green bell peppers'] },
@@ -37,4 +38,4 @@ export const subs: Sub[] = [
   { id: '56', number: '56', name: 'Big Kahuna Cheese Steak', type: 'hot', ingredients: ['Steak', 'Grilled onions', 'Peppers', 'Mushrooms', 'Jalapeños', 'Extra white American cheese'] },
 ];
 
-export const mikesWay = ['Onions', 'Lettuce', 'Tomatoes', 'Red wine vinegar', 'Olive oil blend', 'Spices'];
+export const mikesWay = ['Onions', 'Lettuce', 'Tomatoes', 'Vinegar', 'Oil', 'Oregano', 'Salt'];
