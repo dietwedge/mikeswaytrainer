@@ -272,7 +272,7 @@ export default function SubTrainer() {
   return <main className="trainer-page">
     <header className="trainer-topbar"><a className="trainer-brand" href="/"><span className="brand-mark">S</span><span>MIKE'S WAY <span className="brand-red">SUBTRAINER</span></span></a><div className="top-actions"><span className="saved-label"><i /> Progress saved on this device</span><button className="share-button" onClick={share}>{copied ? 'Link copied' : '↗ Share'}</button></div></header>
     <div className="trainer-content">
-      <section className="trainer-hero"><div className="hero-copy"><div className="eyebrow"><span /> YOUR FIRST SHIFT STARTS HERE</div><h1>Know every sub.<br/><em>Own the line.</em></h1><p>Practice the menu. Get sharper with every round.</p><div className="hero-note"><span>✳</span><span><b>Quick tip</b><br/>Choose a build challenge, identify a sub, or recall Mike’s Way.</span></div></div><div className="hero-art"><img className="hero-photo" src="/assets/mikes-way-fan.jpg" alt="A child wearing a Jersey Mike’s cap and holding a sub" /></div></section>
+      <section className="trainer-hero"><div className="hero-copy"><div className="eyebrow"><span /> YOUR FIRST SHIFT STARTS HERE</div><h1>Know every sub.<br/><em>Own the line.</em></h1><p>Practice the menu. Get sharper with every round.</p><div className="hero-note"><span>✳</span><span><b>Quick tip</b><br/>Choose a build challenge, identify a sub, or recall Mike’s Way.</span></div></div><div className="hero-art" aria-hidden="true"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="sandwich-emoji">🥪</div><span className="float-tag tag-top">FRESH SLICED</span><span className="float-tag tag-bottom">MADE RIGHT</span><span className="sparkle sparkle-a">✳</span><span className="sparkle sparkle-b">✦</span></div></section>
 
       <section className="trainer-board">
         <div className="trainer-view-row"><div className="view-switch" role="tablist" aria-label="Trainer view"><button role="tab" aria-selected={view==='play'} className={view==='play'?'selected':''} onClick={()=>setView('play')}>⚡ Play</button><button role="tab" aria-selected={view==='study'} className={view==='study'?'selected':''} onClick={()=>setView('study')}>▤ Study the menu</button></div><button className="repeat-check-in" onClick={resetMikeWayCheckIn}>Practice Mike’s Way ↻</button></div>
@@ -308,7 +308,8 @@ function MikeWayCheckIn({ progress, error, buttons, onChoose }: { progress: stri
   return <main className="trainer-page check-in-page">
     <header className="trainer-topbar"><a className="trainer-brand" href="/"><span className="brand-mark">S</span><span>MIKE'S WAY <span className="brand-red">SUBTRAINER</span></span></a><span className="check-in-label">MENU CHECK-IN</span></header>
     <div className="trainer-content check-in-content"><section className="check-in-card">
-      <div className="check-in-heading"><div><div className="section-kicker">BEFORE YOU START</div><h1>Build the Mike’s Way finish.</h1></div><img className="check-in-photo" src="/assets/mikes-way-fan.jpg" alt="A child wearing a Jersey Mike’s cap and holding a sub" /></div>
+      <div className="section-kicker">BEFORE YOU START</div>
+      <h1>Build the Mike’s Way finish.</h1>
       <p className="check-in-instruction">Tap the ingredients in the right order to continue.</p>
       <div className="sequence-progress" aria-label={`${progress.length} of ${MIKE_WAY_SEQUENCE.length} ingredients selected`}>
         {MIKE_WAY_SEQUENCE.map((ingredient, index) => <span key={ingredient} className={index < progress.length ? 'complete' : ''}>{index < progress.length ? ingredient : index + 1}</span>)}
