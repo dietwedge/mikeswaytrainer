@@ -30,7 +30,7 @@ body:has(.trainer-page){margin:0;background:#f7f7f3!important;color:#262923!impo
 
 /* Brand inspired visual system: one navy, one action red, no corporate marks. */
 .trainer-page{--jm-navy:#00205b;--jm-navy-deep:#00205b;--jm-navy-soft:#f2f3f5;--jm-red:#ec2623}
-.trainer-topbar{height:66px;background:#00205b;border-bottom:0;color:#fff;padding:0 max(calc((100vw - 1100px)/2 + 24px),24px)}
+.trainer-topbar{height:66px;background:#00205b;border-bottom:3px solid #ec2623;color:#fff;padding:0 max(calc((100vw - 1100px)/2 + 24px),24px)}
 .trainer-brand{color:#fff}.trainer-brand .brand-red{color:#ff514c}.saved-label{color:#eef3f8}.saved-label i{background:#91c77c}.share-button{background:transparent;border-color:#ffffff70;color:#fff;border-radius:5px}.share-button:hover{background:#ffffff16;border-color:#fff}
 .trainer-hero{width:100%;max-width:none;margin:0;padding:0 22px;background:#00205b;color:#fff;border-radius:0;box-shadow:0 0 0 100vmax #00205b;clip-path:inset(0 -100vmax)}
 .hero-copy{padding-left:0}
