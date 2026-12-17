@@ -1,6 +1,6 @@
-# Jersey Mike's Sub Trainer
+# Mike's Way SubTrainer
 
-A small, shareable browser app for studying the Jersey Mike's cold and hot sub menus. Browse the ingredient cards, then practice building a sub from memory.
+A small browser app for studying the Jersey Mike's cold and hot sub menus. Browse the ingredient cards, then practice building a sub from memory.
 
 ## Run locally
 
