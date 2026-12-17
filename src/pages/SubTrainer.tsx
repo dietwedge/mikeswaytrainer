@@ -8,6 +8,9 @@ type Round = { sub: Sub; options: string[]; choices: Sub[] };
 type ReviewProgress = Record<string, { misses: number; correctStreak: number }>;
 const STORAGE_KEY = 'sub-trainer-stats-v1';
 const REVIEW_STORAGE_KEY = 'sub-trainer-review-v1';
+const ENTRY_STORAGE_KEY = 'sub-trainer-mikes-way-check-v1';
+const MIKE_WAY_SEQUENCE = ['Onions', 'Lettuce', 'Tomato', 'Vinegar', 'Oil', 'Oregano', 'Salt'];
+const MIKE_WAY_BUTTONS = ['Oregano', 'Lettuce', 'Oil', 'Onions', 'Salt', 'Tomato', 'Vinegar'];
 
 function readReviewProgress(): ReviewProgress {
   try {
@@ -78,6 +81,11 @@ export default function SubTrainer() {
   const [search, setSearch] = useState('');
   const [copied, setCopied] = useState(false);
   const [profileSubId, setProfileSubId] = useState(() => new URLSearchParams(window.location.search).get('sub'));
+  const [entryUnlocked, setEntryUnlocked] = useState(() => {
+    try { return sessionStorage.getItem(ENTRY_STORAGE_KEY) === 'complete'; } catch { return false; }
+  });
+  const [entryProgress, setEntryProgress] = useState<string[]>([]);
+  const [entryError, setEntryError] = useState(false);
 
   const profileSub = subs.find(sub => sub.id === profileSubId);
   const buildCorrect = useMemo(() => selected.length === round.sub.ingredients.length && round.sub.ingredients.every(item => selected.includes(item)), [selected, round]);
@@ -124,6 +132,29 @@ export default function SubTrainer() {
     startSession(nextMode, exercise === 'mikes-way' ? 'build' : exercise, sessionLength, sub);
     setView('play');
     closeProfile();
+  }
+
+  function resetMikeWayCheckIn() {
+    try { sessionStorage.removeItem(ENTRY_STORAGE_KEY); } catch { /* session storage is optional */ }
+    setEntryProgress([]);
+    setEntryError(false);
+    setEntryUnlocked(false);
+  }
+
+  function chooseEntryIngredient(ingredient: string) {
+    const expected = MIKE_WAY_SEQUENCE[entryProgress.length];
+    if (ingredient !== expected) {
+      setEntryProgress([]);
+      setEntryError(true);
+      return;
+    }
+    const nextProgress = [...entryProgress, ingredient];
+    setEntryProgress(nextProgress);
+    setEntryError(false);
+    if (nextProgress.length === MIKE_WAY_SEQUENCE.length) {
+      try { sessionStorage.setItem(ENTRY_STORAGE_KEY, 'complete'); } catch { /* session storage is optional */ }
+      setEntryUnlocked(true);
+    }
   }
 
   function startSession(nextMode: Mode = mode, nextExercise: Exercise = exercise, length = sessionLength, target?: Sub) {
@@ -213,6 +244,7 @@ export default function SubTrainer() {
     } catch { /* sharing was dismissed */ }
   }
 
+  if (!entryUnlocked) return <MikeWayCheckIn progress={entryProgress} error={entryError} onChoose={chooseEntryIngredient} />;
   if (profileSub) return <SubProfilePage sub={profileSub} onBack={closeProfile} onPractice={practiceSub} onShare={share} copied={copied} />;
 
   return <main className="trainer-page">
@@ -221,7 +253,7 @@ export default function SubTrainer() {
       <section className="trainer-hero"><div className="hero-copy"><div className="eyebrow"><span /> YOUR FIRST SHIFT STARTS HERE</div><h1>Know every sub.<br/><em>Own the line.</em></h1><p>Practice the menu. Get sharper with every round.</p><div className="hero-note"><span>✳</span><span><b>Quick tip</b><br/>Choose a build challenge, identify a sub, or recall Mike’s Way.</span></div></div><div className="hero-art" aria-hidden="true"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="sandwich-emoji">🥪</div><span className="float-tag tag-top">FRESH SLICED</span><span className="float-tag tag-bottom">MADE RIGHT</span><span className="sparkle sparkle-a">✳</span><span className="sparkle sparkle-b">✦</span></div></section>
 
       <section className="trainer-board">
-        <div className="view-switch" role="tablist" aria-label="Trainer view"><button role="tab" aria-selected={view==='play'} className={view==='play'?'selected':''} onClick={()=>setView('play')}>⚡ Play</button><button role="tab" aria-selected={view==='study'} className={view==='study'?'selected':''} onClick={()=>setView('study')}>▤ Study the menu</button></div>
+        <div className="trainer-view-row"><div className="view-switch" role="tablist" aria-label="Trainer view"><button role="tab" aria-selected={view==='play'} className={view==='play'?'selected':''} onClick={()=>setView('play')}>⚡ Play</button><button role="tab" aria-selected={view==='study'} className={view==='study'?'selected':''} onClick={()=>setView('study')}>▤ Study the menu</button></div><button className="repeat-check-in" onClick={resetMikeWayCheckIn}>Practice Mike’s Way ↻</button></div>
         {view === 'study' ? <section className="study-view"><div className="board-head study-heading"><div><div className="section-kicker">THE FULL LINEUP</div><h2>Learn the menu</h2><p>Browse each sub and its listed ingredients. Tap a card to flip it.</p></div><a className="official-link" href={`https://www.jerseymikes.com/menu/${studyMode}-subs`} target="_blank" rel="noreferrer">Official {studyMode} menu ↗</a></div>
           <div className="study-controls"><div className="study-tabs"><button className={studyMode==='cold'?'active':''} onClick={()=>{setStudyMode('cold');setSearch('')}}>❄ Cold <span>15</span></button><button className={studyMode==='hot'?'active':''} onClick={()=>{setStudyMode('hot');setSearch('')}}>♨ Hot <span>10</span></button></div><label className="study-search"><span>⌕</span><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Find a sub or ingredient"/><kbd>⌘ K</kbd></label></div>
           <div className="study-grid">{studySubs.map(sub=><details className={`study-card ${sub.type}`} key={sub.id}><summary><span className="study-card-number">{sub.number?`#${sub.number}`:'✳'}</span><span className="study-card-title"><b>{sub.name}</b><small>{sub.ingredients.length} build {sub.ingredients.length===1?'item':'items'}</small></span><span className="study-card-caret">⌄</span></summary><div className="study-card-content"><div className="study-ingredient-list">{sub.ingredients.map(item=><span key={item}><i/> {item}</span>)}</div>{sub.fillingDetails&&<div className="prepared-filling"><b>Inside the prepared chicken salad</b><span>{sub.fillingDetails.join(' · ')}</span><small>These are mixed into the filling, not added separately when building the sub.</small></div>}{sub.hint&&<small className="study-note">ⓘ {sub.hint}</small>}<div className="study-card-actions"><button className="study-practice" onClick={()=>{startSession(sub.type,exercise,sessionLength,sub);setView('play')}}>Practice this sub →</button><a className="study-profile-link" href={profileHref(sub.id)} onClick={e=>{e.preventDefault();openProfile(sub)}}>View profile ↗</a></div></div></details>)}</div>
@@ -247,6 +279,25 @@ export default function SubTrainer() {
       {!focusMode&&<section className="score-row"><div className="score-card"><span className="score-symbol">✦</span><div><small>YOUR SCORE</small><b>{score.toLocaleString()} <i>pts</i></b></div></div><div className="score-card"><span className="score-symbol flame">♨</span><div><small>CURRENT STREAK</small><b>{streak} <i>{streak===1?'sub':'subs'}</i></b></div></div><div className="score-card"><span className="score-symbol star">★</span><div><small>PERSONAL BEST</small><b>{best.toLocaleString()} <i>pts</i></b></div></div><button className="reset-button" onClick={()=>startSession(mode,exercise,sessionLength)}>↻ <span>Reset round</span></button></section>}
       <footer className="trainer-footer"><span>Made for your next shift. <b>Keep it fresh.</b></span><div><a href="https://www.jerseymikes.com/menu/cold-subs" target="_blank" rel="noreferrer">Cold menu ↗</a><a href="https://www.jerseymikes.com/menu/hot-subs" target="_blank" rel="noreferrer">Hot menu ↗</a></div><span className="footer-disclaimer">Independent study tool · Not affiliated with Jersey Mike’s</span></footer>
     </div>
+  </main>;
+}
+
+function MikeWayCheckIn({ progress, error, onChoose }: { progress: string[]; error: boolean; onChoose: (ingredient: string) => void }) {
+  return <main className="trainer-page check-in-page">
+    <header className="trainer-topbar"><a className="trainer-brand" href="/"><span className="brand-mark">S</span><span>MIKE'S WAY <span className="brand-red">SUBTRAINER</span></span></a><span className="check-in-label">MENU CHECK-IN</span></header>
+    <div className="trainer-content check-in-content"><section className="check-in-card">
+      <div className="section-kicker">BEFORE YOU START</div>
+      <h1>Build the Mike’s Way finish.</h1>
+      <p className="check-in-instruction">Tap the ingredients in the right order to continue.</p>
+      <div className="sequence-progress" aria-label={`${progress.length} of ${MIKE_WAY_SEQUENCE.length} ingredients selected`}>
+        {MIKE_WAY_SEQUENCE.map((ingredient, index) => <span key={ingredient} className={index < progress.length ? 'complete' : ''}>{index < progress.length ? ingredient : index + 1}</span>)}
+      </div>
+      <div className="check-in-ingredients" role="group" aria-label="Choose the next Mike’s Way ingredient">
+        {MIKE_WAY_BUTTONS.map(ingredient => <button key={ingredient} aria-pressed={progress.includes(ingredient)} disabled={progress.includes(ingredient)} onClick={() => onChoose(ingredient)}>{ingredient}</button>)}
+      </div>
+      <p className={`check-in-feedback ${error ? 'error' : ''}`} aria-live="polite">{error ? 'Not quite. The sequence has restarted.' : `${progress.length} of ${MIKE_WAY_SEQUENCE.length} in order`}</p>
+      <p className="check-in-session-note">You’ll only see this once in this tab session. Refreshing the page won’t restart it.</p>
+    </section></div>
   </main>;
 }
 
