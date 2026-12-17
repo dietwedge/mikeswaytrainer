@@ -9,8 +9,24 @@ type ReviewProgress = Record<string, { misses: number; correctStreak: number }>;
 const STORAGE_KEY = 'sub-trainer-stats-v1';
 const REVIEW_STORAGE_KEY = 'sub-trainer-review-v1';
 const ENTRY_STORAGE_KEY = 'sub-trainer-mikes-way-check-v1';
+const ENTRY_BUTTONS_STORAGE_KEY = 'sub-trainer-mikes-way-buttons-v1';
 const MIKE_WAY_SEQUENCE = ['Onions', 'Lettuce', 'Tomato', 'Vinegar', 'Oil', 'Oregano', 'Salt'];
-const MIKE_WAY_BUTTONS = ['Oregano', 'Lettuce', 'Oil', 'Onions', 'Salt', 'Tomato', 'Vinegar'];
+const MIKE_WAY_BUTTONS = ['Onions', 'Lettuce', 'Tomato', 'Vinegar', 'Oil', 'Oregano', 'Salt'];
+
+function getShuffledMikeWayButtons() {
+  const shuffled = [...MIKE_WAY_BUTTONS];
+  for (let index = shuffled.length - 1; index > 0; index--) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+  }
+  try {
+    const previous = JSON.parse(sessionStorage.getItem(ENTRY_BUTTONS_STORAGE_KEY) || 'null') as string[] | null;
+    if (previous?.length === shuffled.length && shuffled.every((item, index) => item === previous[index])) {
+      [shuffled[0], shuffled[1]] = [shuffled[1], shuffled[0]];
+    }
+  } catch { /* session storage is optional */ }
+  return shuffled;
+}
 
 function readReviewProgress(): ReviewProgress {
   try {
@@ -84,6 +100,7 @@ export default function SubTrainer() {
   const [entryUnlocked, setEntryUnlocked] = useState(() => {
     try { return sessionStorage.getItem(ENTRY_STORAGE_KEY) === 'complete'; } catch { return false; }
   });
+  const [entryButtons, setEntryButtons] = useState<string[]>(getShuffledMikeWayButtons);
   const [entryProgress, setEntryProgress] = useState<string[]>([]);
   const [entryError, setEntryError] = useState(false);
 
@@ -99,6 +116,10 @@ export default function SubTrainer() {
   useEffect(() => {
     document.title = profileSub ? `${profileSub.name} | Mike's Way SubTrainer` : "Mike's Way SubTrainer";
   }, [profileSub]);
+
+  useEffect(() => {
+    try { sessionStorage.setItem(ENTRY_BUTTONS_STORAGE_KEY, JSON.stringify(entryButtons)); } catch { /* session storage is optional */ }
+  }, [entryButtons]);
 
   useEffect(() => {
     if (startedAt === null || sessionFinished) return;
@@ -136,6 +157,7 @@ export default function SubTrainer() {
 
   function resetMikeWayCheckIn() {
     try { sessionStorage.removeItem(ENTRY_STORAGE_KEY); } catch { /* session storage is optional */ }
+    setEntryButtons(getShuffledMikeWayButtons());
     setEntryProgress([]);
     setEntryError(false);
     setEntryUnlocked(false);
@@ -244,7 +266,7 @@ export default function SubTrainer() {
     } catch { /* sharing was dismissed */ }
   }
 
-  if (!entryUnlocked) return <MikeWayCheckIn progress={entryProgress} error={entryError} onChoose={chooseEntryIngredient} />;
+  if (!entryUnlocked) return <MikeWayCheckIn progress={entryProgress} error={entryError} buttons={entryButtons} onChoose={chooseEntryIngredient} />;
   if (profileSub) return <SubProfilePage sub={profileSub} onBack={closeProfile} onPractice={practiceSub} onShare={share} copied={copied} />;
 
   return <main className="trainer-page">
@@ -282,7 +304,7 @@ export default function SubTrainer() {
   </main>;
 }
 
-function MikeWayCheckIn({ progress, error, onChoose }: { progress: string[]; error: boolean; onChoose: (ingredient: string) => void }) {
+function MikeWayCheckIn({ progress, error, buttons, onChoose }: { progress: string[]; error: boolean; buttons: string[]; onChoose: (ingredient: string) => void }) {
   return <main className="trainer-page check-in-page">
     <header className="trainer-topbar"><a className="trainer-brand" href="/"><span className="brand-mark">S</span><span>MIKE'S WAY <span className="brand-red">SUBTRAINER</span></span></a><span className="check-in-label">MENU CHECK-IN</span></header>
     <div className="trainer-content check-in-content"><section className="check-in-card">
@@ -293,7 +315,7 @@ function MikeWayCheckIn({ progress, error, onChoose }: { progress: string[]; err
         {MIKE_WAY_SEQUENCE.map((ingredient, index) => <span key={ingredient} className={index < progress.length ? 'complete' : ''}>{index < progress.length ? ingredient : index + 1}</span>)}
       </div>
       <div className="check-in-ingredients" role="group" aria-label="Choose the next Mike’s Way ingredient">
-        {MIKE_WAY_BUTTONS.map(ingredient => <button key={ingredient} aria-pressed={progress.includes(ingredient)} disabled={progress.includes(ingredient)} onClick={() => onChoose(ingredient)}>{ingredient}</button>)}
+        {buttons.map(ingredient => <button key={ingredient} aria-pressed={progress.includes(ingredient)} disabled={progress.includes(ingredient)} onClick={() => onChoose(ingredient)}>{ingredient}</button>)}
       </div>
       <p className={`check-in-feedback ${error ? 'error' : ''}`} aria-live="polite">{error ? 'Not quite. The sequence has restarted.' : `${progress.length} of ${MIKE_WAY_SEQUENCE.length} in order`}</p>
       <p className="check-in-session-note">You’ll only see this once in this tab session. Refreshing the page won’t restart it.</p>
